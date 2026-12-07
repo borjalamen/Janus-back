@@ -84,7 +84,7 @@ En la parte superior del contenido se muestran:
 
 ### 3.3 Asistente IA (Clippy)
 
-En el margen inferior-derecho hay un botón persistente estilo "Clippy" que abre un panel de chat. Permite hacer preguntas en lenguaje natural y recibe respuestas generadas por **GPT-4o-mini**. Soporta historial de mensajes en la sesión y lectura en voz alta de la última respuesta (TTS del navegador). Mientras la IA responde, el botón **Enviar** se convierte en **Cancelar** para detener la petición.
+En el margen inferior-derecho hay un botón persistente estilo "Clippy" que abre un panel de chat. Permite hacer preguntas en lenguaje natural y recibe respuestas generadas por **GPT-4o-mini**. Soporta historial de mensajes en la sesión y lectura en voz alta de la última respuesta (TTS del navegador). Mientras la IA responde, el botón **Enviar** se convierte en **Cancelar** para detener la petición. Cada mensaje muestra su fecha y hora, y cada respuesta indica el tiempo que tardó.
 
 ---
 
