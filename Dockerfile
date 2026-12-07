@@ -1,7 +1,8 @@
 FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24-2
 USER root
 
-RUN microdnf install -y tzdata \
+# libgomp: libjllama.so (de.kherud:llama) la necesita para cargar el modelo local
+RUN microdnf install -y tzdata libgomp \
     && ln -fs /usr/share/zoneinfo/Europe/Madrid /etc/localtime \
     && echo "Europe/Madrid" > /etc/timezone \
     && microdnf clean all
