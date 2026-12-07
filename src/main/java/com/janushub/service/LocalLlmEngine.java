@@ -1,6 +1,7 @@
 package com.janushub.service;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -8,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import de.kherud.llama.InferenceParameters;
+import de.kherud.llama.LlamaIterator;
 import de.kherud.llama.LlamaModel;
 import de.kherud.llama.ModelParameters;
 import de.kherud.llama.Pair;
@@ -56,17 +58,32 @@ public class LocalLlmEngine {
     /**
      * Genera la respuesta aplicando la plantilla de chat del propio modelo.
      * Se serializa porque un mismo contexto de llama.cpp no admite inferencias concurrentes.
+     * Si {@code cancelled} pasa a true, la generación se detiene y se lanza AiRequestCancelledException.
      */
-    public synchronized String chat(String systemPrompt, String userContent, int maxTokens, float temperature) {
+    public synchronized String chat(String systemPrompt, String userContent, int maxTokens, float temperature,
+                                    BooleanSupplier cancelled) {
         if (model == null) {
             throw new IllegalStateException("Modelo local no disponible (revisa llm.local.model-path)");
+        }
+        if (cancelled.getAsBoolean()) {
+            throw new AiRequestCancelledException();
         }
         String prompt = model.applyTemplate(new InferenceParameters("")
             .setMessages(systemPrompt, List.of(new Pair<>("user", userContent))));
         ensureFits(model.encode(prompt).length, ctxSize, maxTokens);
-        return model.complete(new InferenceParameters(prompt)
+        StringBuilder answer = new StringBuilder();
+        LlamaIterator tokens = model.generate(new InferenceParameters(prompt)
             .setNPredict(maxTokens)
-            .setTemperature(temperature));
+            .setTemperature(temperature)).iterator();
+        while (tokens.hasNext()) {
+            if (cancelled.getAsBoolean()) {
+                // Cancelar desde otro hilo mientras next() espera deja ese hilo bloqueado en llama.cpp.
+                tokens.cancel();
+                throw new AiRequestCancelledException();
+            }
+            answer.append(tokens.next().text);
+        }
+        return answer.toString();
     }
 
     /**

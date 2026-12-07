@@ -19,6 +19,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -88,6 +91,9 @@ public class OpenAiService {
      */
     private final Map<String, String> sections = new LinkedHashMap<>();
 
+    /** Peticiones en curso por requestId: cancel() activa su bandera y la generación se detiene en su hilo. */
+    private final Map<String, AtomicBoolean> activeRequests = new ConcurrentHashMap<>();
+
     private final HttpClient client = buildHttpClient();
 
     private static HttpClient buildHttpClient() {
@@ -142,6 +148,8 @@ public class OpenAiService {
     /** Roles que tienen acceso a datos reales de la plataforma. */
     private static final Set<String> PRIVILEGED_ROLES = Set.of("admin", "devops");
 
+    private static final BooleanSupplier NEVER_CANCELLED = () -> false;
+
     /**
      * Al arrancar, carga el MD y lo parsea en secciones (H2/H3).
      * No se incluye el MD completo en cada petición: se inyectan solo
@@ -160,20 +168,48 @@ public class OpenAiService {
      * y las añade como contexto en el mensaje de usuario.
      */
     public String query(String question, String username) throws Exception {
-        return queryFull(question, username, "").answer();
+        return queryFull(question, username, "", NEVER_CANCELLED).answer();
     }
 
     public AiResult query(String question, String username, String role) throws Exception {
-        return queryFull(question, username, role);
+        return query(question, username, role, null);
     }
 
-    private AiResult queryFull(String question, String username, String role) throws Exception {
+    /**
+     * Igual que {@link #query(String, String, String)}, pero la petición queda registrada con requestId
+     * mientras se procesa, para poder cancelarla con {@link #cancel(String)}.
+     */
+    public AiResult query(String question, String username, String role, String requestId) throws Exception {
+        if (requestId == null || requestId.isBlank()) {
+            return queryFull(question, username, role, NEVER_CANCELLED);
+        }
+        AtomicBoolean cancelled = new AtomicBoolean();
+        activeRequests.put(requestId, cancelled);
+        try {
+            return queryFull(question, username, role, cancelled::get);
+        } finally {
+            activeRequests.remove(requestId, cancelled);
+        }
+    }
+
+    /** Marca una petición en curso como cancelada. Devuelve false si no está en curso. */
+    public boolean cancel(String requestId) {
+        AtomicBoolean cancelled = requestId == null ? null : activeRequests.get(requestId);
+        if (cancelled == null) {
+            return false;
+        }
+        cancelled.set(true);
+        return true;
+    }
+
+    private AiResult queryFull(String question, String username, String role, BooleanSupplier cancelled) throws Exception {
         String safeRole = (role == null) ? "" : role;
 
         if ("remote".equalsIgnoreCase(provider)) {
             try {
                 return remoteAiClient.query(question, username, safeRole);
             } catch (Exception e) {
+                throwIfCancelled(cancelled);
                 if (!fallbackGroq) throw e;
                 log.warn("Backend remoto de IA no disponible, se usa Groq: {}", e.getMessage());
             }
@@ -198,7 +234,9 @@ public class OpenAiService {
         userContentSb.append("PREGUNTA: ").append(question);
         String userContent = userContentSb.toString();
 
-        String rawAnswer = generateRawAnswer(personalizedSystem, userContent);
+        String rawAnswer = generateRawAnswer(personalizedSystem, userContent, cancelled);
+        // Una petición cancelada no ejecuta acciones: se comprueba antes de procesar el bloque ACTION.
+        throwIfCancelled(cancelled);
 
         if (!withActions) {
             return new AiResult(stripActionBlocks(rawAnswer), null);
@@ -212,16 +250,23 @@ public class OpenAiService {
     }
 
     /** Genera la respuesta con el modelo embebido si está activo; si falla y el respaldo está habilitado, usa Groq. */
-    private String generateRawAnswer(String system, String userContent) throws Exception {
+    private String generateRawAnswer(String system, String userContent, BooleanSupplier cancelled) throws Exception {
         if ("embedded".equalsIgnoreCase(provider)) {
             try {
-                return localLlmEngine.chat(system, userContent, localMaxTokens, 0.3f);
+                return localLlmEngine.chat(system, userContent, localMaxTokens, 0.3f, cancelled);
             } catch (Exception e) {
+                throwIfCancelled(cancelled);
                 if (!fallbackGroq) throw e;
                 log.warn("Modelo local no disponible, se usa Groq: {}", e.getMessage());
             }
         }
         return callGroq(system, userContent);
+    }
+
+    private static void throwIfCancelled(BooleanSupplier cancelled) {
+        if (cancelled.getAsBoolean()) {
+            throw new AiRequestCancelledException();
+        }
     }
 
     /** Con el modelo local solo se ejecutan bloques ACTION si la pregunta pide una acción explícita. */

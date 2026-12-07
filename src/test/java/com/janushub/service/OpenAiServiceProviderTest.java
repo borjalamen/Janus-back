@@ -41,7 +41,7 @@ class OpenAiServiceProviderTest {
     void embedded_sinRespaldo_propagaError() throws Exception {
         ReflectionTestUtils.setField(openAiService, "provider", "embedded");
         ReflectionTestUtils.setField(openAiService, "fallbackGroq", false);
-        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat()))
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat(), any()))
             .thenThrow(new IllegalStateException("modelo no cargado"));
 
         assertThatThrownBy(() -> openAiService.query("hola", "ana", "invitado"))
@@ -54,7 +54,7 @@ class OpenAiServiceProviderTest {
     void embedded_conRespaldo_recurreAGroq() throws Exception {
         ReflectionTestUtils.setField(openAiService, "provider", "embedded");
         ReflectionTestUtils.setField(openAiService, "fallbackGroq", true);
-        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat()))
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat(), any()))
             .thenThrow(new IllegalStateException("modelo no cargado"));
 
         // Sin apiKey la llamada a Groq falla antes de salir a la red; el mensaje confirma que se intentó.
@@ -68,7 +68,7 @@ class OpenAiServiceProviderTest {
     void embedded_sinPeticionDeAccion_descartaBloqueAction() throws Exception {
         ReflectionTestUtils.setField(openAiService, "provider", "embedded");
         ReflectionTestUtils.setField(openAiService, "fallbackGroq", false);
-        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat()))
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat(), any()))
             .thenReturn("Una estimación es un plan de tareas.\n<<<ACTION>>>{\"action\":\"FILL_ESTIMACION\",\"estimationName\":\"x\"}<<<END_ACTION>>>");
 
         OpenAiService.AiResult result = openAiService.query("Explícame qué es una estimación", "ana", "admin");
@@ -82,7 +82,7 @@ class OpenAiServiceProviderTest {
     void embedded_conPeticionDeAccion_ejecutaBloqueAction() throws Exception {
         ReflectionTestUtils.setField(openAiService, "provider", "embedded");
         ReflectionTestUtils.setField(openAiService, "fallbackGroq", false);
-        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat()))
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat(), any()))
             .thenReturn("Creo la estimación.\n<<<ACTION>>>{\"action\":\"FILL_ESTIMACION\",\"estimationName\":\"x\"}<<<END_ACTION>>>");
 
         OpenAiService.AiResult result = openAiService.query("Crea una estimación para PRJ-001", "ana", "user");
@@ -95,12 +95,12 @@ class OpenAiServiceProviderTest {
     void embedded_sinPeticionDeAccion_noEnviaInstruccionesDeAccion() throws Exception {
         ReflectionTestUtils.setField(openAiService, "provider", "embedded");
         ReflectionTestUtils.setField(openAiService, "fallbackGroq", false);
-        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat())).thenReturn("¡Buenas!");
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat(), any())).thenReturn("¡Buenas!");
 
         openAiService.query("hola", "fsgil@minsait.com", "admin");
 
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
-        verify(localLlmEngine).chat(system.capture(), anyString(), anyInt(), anyFloat());
+        verify(localLlmEngine).chat(system.capture(), anyString(), anyInt(), anyFloat(), any());
         assertThat(system.getValue()).doesNotContain("CAPACIDADES DE AGENTE", "RELLENO DE ESTIMACIÓN");
     }
 
@@ -109,12 +109,40 @@ class OpenAiServiceProviderTest {
     void embedded_conPeticionDeAccion_enviaInstruccionesDeAgente() throws Exception {
         ReflectionTestUtils.setField(openAiService, "provider", "embedded");
         ReflectionTestUtils.setField(openAiService, "fallbackGroq", false);
-        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat())).thenReturn("Hecho");
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat(), any())).thenReturn("Hecho");
 
         openAiService.query("Crea una estimación para PRJ-001", "ana", "admin");
 
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
-        verify(localLlmEngine).chat(system.capture(), anyString(), anyInt(), anyFloat());
+        verify(localLlmEngine).chat(system.capture(), anyString(), anyInt(), anyFloat(), any());
         assertThat(system.getValue()).contains("CAPACIDADES DE AGENTE", "RELLENO DE ESTIMACIÓN");
+    }
+
+    @Test
+    @DisplayName("provider embedded cancelada durante la generación: descarta la respuesta y no ejecuta acciones")
+    void embedded_canceladaDuranteGeneracion_noEjecutaAcciones() throws Exception {
+        ReflectionTestUtils.setField(openAiService, "provider", "embedded");
+        ReflectionTestUtils.setField(openAiService, "fallbackGroq", false);
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat(), any())).thenAnswer(inv -> {
+            openAiService.cancel("req-1");
+            return "Creo la estimación.\n<<<ACTION>>>{\"action\":\"FILL_ESTIMACION\",\"estimationName\":\"x\"}<<<END_ACTION>>>";
+        });
+
+        assertThatThrownBy(() -> openAiService.query("Crea una estimación para PRJ-001", "ana", "admin", "req-1"))
+            .isInstanceOf(AiRequestCancelledException.class);
+    }
+
+    @Test
+    @DisplayName("provider embedded cancelada con respaldo activo: no recurre a Groq")
+    void embedded_canceladaConRespaldo_noRecurreAGroq() throws Exception {
+        ReflectionTestUtils.setField(openAiService, "provider", "embedded");
+        ReflectionTestUtils.setField(openAiService, "fallbackGroq", true);
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat(), any())).thenAnswer(inv -> {
+            openAiService.cancel("req-2");
+            throw new IllegalStateException("generación interrumpida");
+        });
+
+        assertThatThrownBy(() -> openAiService.query("hola", "ana", "invitado", "req-2"))
+            .isInstanceOf(AiRequestCancelledException.class);
     }
 }
