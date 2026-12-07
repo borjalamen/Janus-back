@@ -123,6 +123,14 @@ public class OpenAiService {
     @Autowired private InfraestructuraRepository  infraestructuraRepository;
     @Autowired private FormacionRepository        formacionRepository;
     @Autowired private UserRepository            userRepository;
+    @Autowired private LocalLlmEngine            localLlmEngine;
+    @Autowired private RemoteAiClient            remoteAiClient;
+
+    @Value("${llm.provider:groq}")
+    private String provider;
+
+    @Value("${llm.fallback-groq:true}")
+    private boolean fallbackGroq;
 
     /** Roles que tienen acceso a datos reales de la plataforma. */
     private static final Set<String> PRIVILEGED_ROLES = Set.of("admin", "devops");
@@ -140,7 +148,7 @@ public class OpenAiService {
     }
 
     /**
-     * Realiza la petición a Groq.
+     * Realiza la petición al proveedor de IA configurado (llm.provider).
      * Para cada pregunta extrae las secciones más relevantes del MD
      * y las añade como contexto en el mensaje de usuario.
      */
@@ -153,14 +161,17 @@ public class OpenAiService {
     }
 
     private AiResult queryFull(String question, String username, String role) throws Exception {
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new IllegalStateException(
-                "Groq API key no configurada. Añade 'groq.api.key' en application.properties " +
-                "o la variable de entorno GROQ_API_KEY."
-            );
+        String safeRole = (role == null) ? "" : role;
+
+        if ("remote".equalsIgnoreCase(provider)) {
+            try {
+                return remoteAiClient.query(question, username, safeRole);
+            } catch (Exception e) {
+                if (!fallbackGroq) throw e;
+                log.warn("Backend remoto de IA no disponible, se usa Groq: {}", e.getMessage());
+            }
         }
 
-        String safeRole = (role == null) ? "" : role;
         boolean isPrivileged = PRIVILEGED_ROLES.contains(safeRole.toLowerCase());
         String personalizedSystem = buildSystemPrompt(username)
             + "\n\n" + FILL_INSTRUCTIONS
@@ -178,8 +189,38 @@ public class OpenAiService {
         userContentSb.append("PREGUNTA: ").append(question);
         String userContent = userContentSb.toString();
 
+        String rawAnswer = generateRawAnswer(personalizedSystem, userContent);
+
+        // ── Parsear y ejecutar acciones si el rol tiene permisos ──
+        if (isPrivileged) {
+            return executeActions(rawAnswer);
+        }
+        return executeFillOnlyActions(rawAnswer);
+    }
+
+    /** Genera la respuesta con el modelo embebido si está activo; si falla y el respaldo está habilitado, usa Groq. */
+    private String generateRawAnswer(String system, String userContent) throws Exception {
+        if ("embedded".equalsIgnoreCase(provider)) {
+            try {
+                return localLlmEngine.chat(system, userContent, maxTokens, 0.3f);
+            } catch (Exception e) {
+                if (!fallbackGroq) throw e;
+                log.warn("Modelo local no disponible, se usa Groq: {}", e.getMessage());
+            }
+        }
+        return callGroq(system, userContent);
+    }
+
+    private String callGroq(String system, String userContent) throws Exception {
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new IllegalStateException(
+                "Groq API key no configurada. Añade 'groq.api.key' en application.properties " +
+                "o la variable de entorno GROQ_API_KEY."
+            );
+        }
+
         List<Map<String, String>> messages = List.of(
-            Map.of("role", "system", "content", personalizedSystem),
+            Map.of("role", "system", "content", system),
             Map.of("role", "user",   "content", userContent)
         );
 
@@ -221,12 +262,7 @@ public class OpenAiService {
         } catch (Exception e) {
             log.warn("Error parseando respuesta de Groq: {}", e.getMessage());
         }
-
-        // ── Parsear y ejecutar acciones si el rol tiene permisos ──
-        if (isPrivileged) {
-            return executeActions(rawAnswer);
-        }
-        return executeFillOnlyActions(rawAnswer);
+        return rawAnswer;
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────

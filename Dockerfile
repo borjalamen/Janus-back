@@ -1,10 +1,10 @@
-FROM 172.19.208.1:5000/gencat-sic-builders/mvn-builder:1.0-3.9-21-openjdk
+FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24-2
 USER root
 
-RUN apk add tzdata \
-    && cp /usr/share/zoneinfo/Europe/Madrid /etc/localtime \
+RUN microdnf install -y tzdata \
+    && ln -fs /usr/share/zoneinfo/Europe/Madrid /etc/localtime \
     && echo "Europe/Madrid" > /etc/timezone \
-    && apk del tzdata    
+    && microdnf clean all
 
 RUN mkdir -p /app/assets/multimedia
 RUN mkdir -p /app/assets/multimedia/avatars

@@ -95,4 +95,8 @@ Dockerfile*.local
 # Workspace document volume (not source)
 volumenDocumentos/
 
+# Modelos GGUF locales (varios GB; no versionar)
+models/
+*.gguf
+
 ### End of file
