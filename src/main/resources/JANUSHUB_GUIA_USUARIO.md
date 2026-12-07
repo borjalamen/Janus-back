@@ -332,11 +332,13 @@ Formulario con:
 
 ### 11.2 Listado de procedimientos
 
-Lista todos los procedimientos con: título, descripción, tags, responsable. Acciones: ver 👁️, editar ✏️, eliminar 🗑️.
+Lista todos los procedimientos con: título, descripción, tags, responsable. Acciones: exportar a PDF, editar ✏️, eliminar 🗑️. Al pulsar una fila se abre su vista detalle.
 
 ### 11.3 Vista detalle
 
-Al abrir un procedimiento, se muestra como una guía estructurada con todos sus pasos. Los pasos tienen imágenes visualizables, archivos descargables y se pueden ver en pantalla completa.
+Al abrir un procedimiento, se muestra como una guía estructurada con todos sus pasos. Los pasos tienen imágenes visualizables, archivos descargables y se pueden ver en pantalla completa. Desde la cabecera de la vista detalle también se exporta a PDF.
+
+El PDF incluye los datos del procedimiento y todos sus pasos con sus imágenes, con el logo de JanusHub en cada página y el número de página al pie.
 
 ### 11.4 Búsqueda
 
