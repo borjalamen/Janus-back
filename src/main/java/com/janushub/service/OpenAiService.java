@@ -191,6 +191,10 @@ public class OpenAiService {
 
         String rawAnswer = generateRawAnswer(personalizedSystem, userContent);
 
+        if (!actionsAllowed(question)) {
+            return new AiResult(stripActionBlocks(rawAnswer), null);
+        }
+
         // ── Parsear y ejecutar acciones si el rol tiene permisos ──
         if (isPrivileged) {
             return executeActions(rawAnswer);
@@ -209,6 +213,16 @@ public class OpenAiService {
             }
         }
         return callGroq(system, userContent);
+    }
+
+    /** Con el modelo local solo se ejecutan bloques ACTION si la pregunta pide una acción explícita. */
+    private boolean actionsAllowed(String question) {
+        return !"embedded".equalsIgnoreCase(provider) || ACTION_INTENT.matcher(question).find();
+    }
+
+    private static String stripActionBlocks(String rawAnswer) {
+        String clean = ACTION_PATTERN.matcher(rawAnswer).replaceAll("");
+        return FILL_JSON_FALLBACK.matcher(clean).replaceAll("").trim();
     }
 
     private String callGroq(String system, String userContent) throws Exception {
@@ -475,6 +489,13 @@ public class OpenAiService {
     /** Fallback: detecta un objeto JSON con "action":"FILL_ESTIMACION" aunque no tenga marcadores */
     private static final Pattern FILL_JSON_FALLBACK =
         Pattern.compile("\\{[^{}]*\"action\"\\s*:\\s*\"FILL_ESTIMACION\"[^{}]*(?:\\{[^{}]*\\}[^{}]*)*\\}", Pattern.DOTALL);
+
+    /** Verbos que piden una acción. El modelo local emite bloques ACTION sin que se pidan, así que solo se ejecutan con uno de ellos. */
+    private static final Pattern ACTION_INTENT = Pattern.compile(
+        "\\b(crea|crear|genera|generar|rellena|rellenar|prepara|preparar|haz|hacer|monta|montar"
+        + "|añade|añadir|agrega|agregar|modifica|modificar|actualiza|actualizar"
+        + "|borra|borrar|elimina|eliminar|registra|registrar|da de alta|dar de alta)\\b",
+        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     /**
      * Extrae bloques ACTION del texto de la IA, los ejecuta y devuelve

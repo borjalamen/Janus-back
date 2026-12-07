@@ -61,4 +61,31 @@ class OpenAiServiceProviderTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageStartingWith("Groq API key no configurada");
     }
+
+    @Test
+    @DisplayName("provider embedded sin petición de acción: descarta el bloque ACTION aunque el rol sea admin")
+    void embedded_sinPeticionDeAccion_descartaBloqueAction() throws Exception {
+        ReflectionTestUtils.setField(openAiService, "provider", "embedded");
+        ReflectionTestUtils.setField(openAiService, "fallbackGroq", false);
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat()))
+            .thenReturn("Una estimación es un plan de tareas.\n<<<ACTION>>>{\"action\":\"FILL_ESTIMACION\",\"estimationName\":\"x\"}<<<END_ACTION>>>");
+
+        OpenAiService.AiResult result = openAiService.query("Explícame qué es una estimación", "ana", "admin");
+
+        assertThat(result.actionResult()).isNull();
+        assertThat(result.answer()).isEqualTo("Una estimación es un plan de tareas.");
+    }
+
+    @Test
+    @DisplayName("provider embedded con petición de acción: ejecuta el bloque ACTION")
+    void embedded_conPeticionDeAccion_ejecutaBloqueAction() throws Exception {
+        ReflectionTestUtils.setField(openAiService, "provider", "embedded");
+        ReflectionTestUtils.setField(openAiService, "fallbackGroq", false);
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat()))
+            .thenReturn("Creo la estimación.\n<<<ACTION>>>{\"action\":\"FILL_ESTIMACION\",\"estimationName\":\"x\"}<<<END_ACTION>>>");
+
+        OpenAiService.AiResult result = openAiService.query("Crea una estimación para PRJ-001", "ana", "user");
+
+        assertThat(result.actionResult()).startsWith("FILL_ESTIMACION_DATA:");
+    }
 }
