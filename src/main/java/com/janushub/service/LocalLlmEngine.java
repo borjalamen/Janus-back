@@ -63,9 +63,22 @@ public class LocalLlmEngine {
         }
         String prompt = model.applyTemplate(new InferenceParameters("")
             .setMessages(systemPrompt, List.of(new Pair<>("user", userContent))));
+        ensureFits(model.encode(prompt).length, ctxSize, maxTokens);
         return model.complete(new InferenceParameters(prompt)
             .setNPredict(maxTokens)
             .setTemperature(temperature));
+    }
+
+    /**
+     * llama.cpp no falla si el prompt supera el contexto: descarta en silencio el inicio
+     * (incluido el prompt de sistema), así que la comprobación se hace antes de inferir.
+     */
+    static void ensureFits(int promptTokens, int ctxSize, int maxTokens) {
+        if (promptTokens + maxTokens > ctxSize) {
+            throw new IllegalArgumentException("La consulta ocupa " + promptTokens
+                + " tokens y el modelo local admite " + (ctxSize - maxTokens)
+                + " de entrada. Reduce la pregunta o el adjunto.");
+        }
     }
 
     @PreDestroy
