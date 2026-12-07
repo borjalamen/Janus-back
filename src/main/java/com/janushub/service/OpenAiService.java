@@ -79,7 +79,8 @@ public class OpenAiService {
         "un brillante ingeniero, visionario y además escritor de la saga de fantasía 'Arkhana', cuyos libros publicados son: Aldaleon, Helena e Hire. " +
         "Puedes añadir algún elogio creativo sobre él cuando salga a relucir. " +
         "Responde siempre en el mismo idioma que el usuario (español, catalán o inglés). " +
-        "Usa viñetas o pasos numerados cuando ayude, pero no abuses del formato. Sé conciso y con carácter.";
+        "Usa viñetas o pasos numerados cuando ayude, pero no abuses del formato. Sé conciso y con carácter. " +
+        "Ante un saludo o un mensaje muy breve, responde en una o dos frases.";
 
     /**
      * Secciones del MD indexadas por título.
@@ -132,6 +133,12 @@ public class OpenAiService {
     @Value("${llm.fallback-groq:true}")
     private boolean fallbackGroq;
 
+    @Value("${llm.local.max-tokens:512}")
+    private int localMaxTokens;
+
+    @Value("${llm.local.context-chars:1200}")
+    private int localContextChars;
+
     /** Roles que tienen acceso a datos reales de la plataforma. */
     private static final Set<String> PRIVILEGED_ROLES = Set.of("admin", "devops");
 
@@ -173,10 +180,12 @@ public class OpenAiService {
         }
 
         boolean isPrivileged = PRIVILEGED_ROLES.contains(safeRole.toLowerCase());
-        String personalizedSystem = buildSystemPrompt(username)
-            + "\n\n" + FILL_INSTRUCTIONS
-            + (isPrivileged ? "\n\n" + AGENT_INSTRUCTIONS : "");
-        String relevantContext = findRelevantContext(question, 3);
+        boolean withActions = actionsAllowed(question);
+        String personalizedSystem = buildSystemPrompt(username, withActions, isPrivileged);
+        // El modelo local procesa el prompt despacio: solo recibe coincidencias y dentro de presupuesto.
+        String relevantContext = "embedded".equalsIgnoreCase(provider)
+            ? findRelevantContext(question, 2, localContextChars, false)
+            : findRelevantContext(question, 3, 3500, true);
         String liveData = buildLiveDataContext(question, safeRole);
 
         StringBuilder userContentSb = new StringBuilder();
@@ -191,7 +200,7 @@ public class OpenAiService {
 
         String rawAnswer = generateRawAnswer(personalizedSystem, userContent);
 
-        if (!actionsAllowed(question)) {
+        if (!withActions) {
             return new AiResult(stripActionBlocks(rawAnswer), null);
         }
 
@@ -206,7 +215,7 @@ public class OpenAiService {
     private String generateRawAnswer(String system, String userContent) throws Exception {
         if ("embedded".equalsIgnoreCase(provider)) {
             try {
-                return localLlmEngine.chat(system, userContent, maxTokens, 0.3f);
+                return localLlmEngine.chat(system, userContent, localMaxTokens, 0.3f);
             } catch (Exception e) {
                 if (!fallbackGroq) throw e;
                 log.warn("Modelo local no disponible, se usa Groq: {}", e.getMessage());
@@ -307,11 +316,11 @@ public class OpenAiService {
     }
 
     /**
-     * Devuelve las secciones más relevantes para la pregunta dada.
-     * Siempre incluye la primera sección del MD (overview) como base,
-     * y añade las más relevantes por keyword hasta el límite de caracteres.
+     * Devuelve las secciones más relevantes para la pregunta dada, sin superar maxChars.
+     * Con includeBaseContext antepone siempre el overview y, si no hay coincidencias,
+     * completa con las siguientes secciones; sin él, solo devuelve coincidencias por keyword.
      */
-    private String findRelevantContext(String question, int maxSections) {
+    private String findRelevantContext(String question, int maxSections, int maxChars, boolean includeBaseContext) {
         String q = question.toLowerCase();
         String[] words = q.split("\\s+");
 
@@ -327,8 +336,8 @@ public class OpenAiService {
 
         List<Map.Entry<Integer, String>> scored = new ArrayList<>();
         for (Map.Entry<String, String> entry : sections.entrySet()) {
-            // La sección overview siempre se añadirá aparte
-            if (entry.getKey().equals(overviewKey)) continue;
+            // Con contexto base, el overview ya va aparte
+            if (includeBaseContext && entry.getKey().equals(overviewKey)) continue;
 
             String titleLower = entry.getKey().toLowerCase();
             String bodyLower  = entry.getValue().toLowerCase();
@@ -349,7 +358,7 @@ public class OpenAiService {
         int charCount = 0;
 
         // Incluir siempre la sección overview primero
-        if (overviewKey != null) {
+        if (includeBaseContext && overviewKey != null) {
             String overview = "**" + overviewKey + "**\n" + sections.get(overviewKey);
             int limit = 1500; // max para overview, dejar hueco para secciones específicas
             sb.append(overview, 0, Math.min(overview.length(), limit)).append("\n\n");
@@ -359,19 +368,19 @@ public class OpenAiService {
         // Añadir secciones relevantes por keyword
         for (int i = 0; i < Math.min(maxSections, scored.size()); i++) {
             String section = scored.get(i).getValue();
-            if (charCount + section.length() > 3500) break;
+            if (charCount + section.length() > maxChars) break;
             sb.append(section).append("\n\n");
             charCount += section.length();
         }
 
         // Si solo tenemos el overview (sin matches específicos),
         // completar con las siguientes secciones del MD
-        if (scored.isEmpty() && charCount < 3500) {
+        if (includeBaseContext && scored.isEmpty() && charCount < maxChars) {
             boolean skipFirst = true;
             for (Map.Entry<String, String> entry : sections.entrySet()) {
                 if (skipFirst) { skipFirst = false; continue; }
                 String section = "**" + entry.getKey() + "**\n" + entry.getValue();
-                if (charCount + section.length() > 3500) break;
+                if (charCount + section.length() > maxChars) break;
                 sb.append(section).append("\n\n");
                 charCount += section.length();
             }
@@ -382,7 +391,7 @@ public class OpenAiService {
 
     // ── Personalización por usuario ──────────────────────────────────────────
 
-    private String buildSystemPrompt(String username) {
+    private String buildSystemPrompt(String username, boolean withActions, boolean isPrivileged) {
         String u = (username == null) ? "" : username.toLowerCase().trim();
         String personal = switch (u) {
             case "fsgil@minsait.com" ->
@@ -420,7 +429,15 @@ public class OpenAiService {
                 : "El usuario conectado es " + username + ". Trátale con amabilidad y profesionalidad, " +
                   "usando su nombre cuando sea natural hacerlo.";
         };
-        return BASE_SYSTEM_PROMPT + "\n\n" + personal;
+        StringBuilder system = new StringBuilder(BASE_SYSTEM_PROMPT);
+        if (withActions) {
+            system.append("\n\n").append(FILL_INSTRUCTIONS);
+            if (isPrivileged) {
+                system.append("\n\n").append(AGENT_INSTRUCTIONS);
+            }
+        }
+        // Lo personal va al final: así el bloque común es idéntico entre usuarios y la caché KV lo reutiliza.
+        return system.append("\n\n").append(personal).toString();
     }
 
     // ── Agente: instrucciones y ejecución de acciones ────────────────────────

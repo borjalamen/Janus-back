@@ -3,6 +3,7 @@ package com.janushub.service;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -87,5 +88,33 @@ class OpenAiServiceProviderTest {
         OpenAiService.AiResult result = openAiService.query("Crea una estimación para PRJ-001", "ana", "user");
 
         assertThat(result.actionResult()).startsWith("FILL_ESTIMACION_DATA:");
+    }
+
+    @Test
+    @DisplayName("provider embedded sin petición de acción: el prompt no incluye instrucciones de acciones")
+    void embedded_sinPeticionDeAccion_noEnviaInstruccionesDeAccion() throws Exception {
+        ReflectionTestUtils.setField(openAiService, "provider", "embedded");
+        ReflectionTestUtils.setField(openAiService, "fallbackGroq", false);
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat())).thenReturn("¡Buenas!");
+
+        openAiService.query("hola", "fsgil@minsait.com", "admin");
+
+        ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
+        verify(localLlmEngine).chat(system.capture(), anyString(), anyInt(), anyFloat());
+        assertThat(system.getValue()).doesNotContain("CAPACIDADES DE AGENTE", "RELLENO DE ESTIMACIÓN");
+    }
+
+    @Test
+    @DisplayName("provider embedded con petición de acción: el prompt incluye las instrucciones de agente")
+    void embedded_conPeticionDeAccion_enviaInstruccionesDeAgente() throws Exception {
+        ReflectionTestUtils.setField(openAiService, "provider", "embedded");
+        ReflectionTestUtils.setField(openAiService, "fallbackGroq", false);
+        when(localLlmEngine.chat(anyString(), anyString(), anyInt(), anyFloat())).thenReturn("Hecho");
+
+        openAiService.query("Crea una estimación para PRJ-001", "ana", "admin");
+
+        ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
+        verify(localLlmEngine).chat(system.capture(), anyString(), anyInt(), anyFloat());
+        assertThat(system.getValue()).contains("CAPACIDADES DE AGENTE", "RELLENO DE ESTIMACIÓN");
     }
 }
