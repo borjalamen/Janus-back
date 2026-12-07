@@ -26,7 +26,7 @@ JanusHub es una plataforma interna de gestión DevOps desarrollada para el equip
 - **Backend:** Spring Boot 3.5.0, Java 21, MongoDB Atlas (base de datos en la nube)
 - **Autenticación:** JWT (tokens en localStorage)
 - **Email:** Brevo/SendGrid (SMTP)
-- **IA:** OpenAI GPT-4o-mini integrado en backend
+- **IA:** modelo de lenguaje integrado en backend
 - **WebSocket:** Notificaciones en tiempo real
 
 ---
@@ -84,7 +84,7 @@ En la parte superior del contenido se muestran:
 
 ### 3.3 Asistente IA (Clippy)
 
-En el margen inferior-derecho hay un botón persistente estilo "Clippy" que abre un panel de chat. Permite hacer preguntas en lenguaje natural y recibe respuestas generadas por **GPT-4o-mini**. Soporta historial de mensajes en la sesión y lectura en voz alta de la última respuesta (TTS del navegador). Mientras la IA responde, el botón **Enviar** se convierte en **Cancelar** para detener la petición. Cada mensaje muestra su fecha y hora, y cada respuesta indica el tiempo que tardó.
+En el margen inferior-derecho hay un botón persistente estilo "Clippy" que abre un panel de chat. Permite hacer preguntas en lenguaje natural y recibe respuestas generadas por el modelo de IA del backend: **Groq** (`llama-3.1-8b-instant`) por defecto o el modelo local **Qwen2.5-7B**, según la configuración del entorno. Soporta historial de mensajes en la sesión y lectura en voz alta de la última respuesta (TTS del navegador). Mientras la IA responde, el botón **Enviar** se convierte en **Cancelar** para detener la petición. Cada mensaje muestra su fecha y hora, y cada respuesta indica el tiempo que tardó.
 
 ---
 
@@ -732,7 +732,8 @@ El backend expone los siguientes endpoints principales en `/api/`:
 | `GET/POST/PUT /api/peticion` | CRUD peticiones de tarea |
 | `GET/POST /api/unete` | CRUD solicitudes de unión |
 | `GET /api/dashboard/kpis` | KPIs para el dashboard |
-| `POST /api/ai/query` | Consulta al asistente IA (GPT-4o-mini) |
+| `POST /api/ai/query` | Consulta al asistente IA |
+| `POST /api/ai/cancel` | Cancela una consulta al asistente IA en curso (`requestId` de la consulta) |
 | `GET /api/profile` | Perfil del usuario autenticado |
 | `POST /api/profile/avatar` | Subir avatar de usuario |
 | `POST /api/profile/cv` | Subir CV de usuario |
